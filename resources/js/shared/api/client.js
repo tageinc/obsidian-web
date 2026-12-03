@@ -40,7 +40,7 @@ function emitSessionExpired(status = 401) {
 
 export async function requestJson(
     url,
-    { method = 'GET', data, signal, csrfToken, headers = {} } = {},
+    { method = 'GET', data, signal, csrfToken, headers = {}, timeout = 15000 } = {},
 ) {
     const destination = new URL(url, window.location.origin);
     if (destination.origin !== window.location.origin) {
@@ -52,7 +52,7 @@ export async function requestJson(
             method,
             data,
             signal,
-            timeout: 15000,
+            timeout,
             withCredentials: true,
             headers: {
                 Accept: 'application/json',

@@ -116,37 +116,77 @@ numeric IDs returned by the device list; activity `{id}` values are UUIDs
 returned by the personal feed. Remote-control requests instead use the device's
 `serial_no`. Download paths use a release's `version`, not its database `id`.
 
-| Method | Path | Result |
-| --- | --- | --- |
-| GET | `/` | API version, access type, and supported endpoint list |
-| GET | `/devices` | Paginated device list across owners |
-| GET | `/devices/{id}` | Device details in `data` |
-| PATCH | `/devices/{id}` | Update supported device fields; returns `values` |
-| GET | `/devices/{id}/data` | Recent telemetry in `graph.points` |
-| GET | `/devices/{id}/telemetry` | Fresh overview values and recent History readings in one read-only snapshot |
-| GET | `/devices/{id}/report` | Download the History PDF for an optional inclusive `from`/`to` range |
-| GET | `/remote-control?serial_no=...` | Stored control mode and motor speed |
-| POST | `/remote-control` | Save control mode and motor speed |
-| GET | `/firmware` | Paginated firmware releases |
-| POST | `/firmware` | Upload a firmware file with a selected positive integer version |
-| PATCH | `/firmware/{firmware}` | Edit a firmware version and/or description by immutable database ID |
-| DELETE | `/firmware/{firmware}` | Delete a firmware release by immutable database ID |
-| GET | `/firmware/{version}/download` | Download a firmware file |
-| GET | `/configuration` | Paginated configuration releases |
-| POST | `/configuration` | Upload a JSON configuration with a selected positive integer version |
-| PATCH | `/configuration/{configuration}` | Edit a configuration version and/or description by immutable database ID |
-| DELETE | `/configuration/{configuration}` | Delete a configuration release by immutable database ID |
-| GET | `/configuration/{version}/download` | Download a configuration file |
-| GET | `/user-settings` | Acting user's app activity email and theme preferences |
-| PATCH | `/user-settings` | Save either or both of the acting user's preferences |
-| GET | `/app-activity` | Personal activity feed, unread count, and next cursor |
-| PATCH | `/app-activity/{id}/read` | Mark an owned activity read |
-| DELETE | `/app-activity/{id}` | Dismiss an owned activity |
-| DELETE | `/app-activity` | Clear the acting user's feed |
+| Method | Path                                | Result                                                                   |
+| ------ | ----------------------------------- | ------------------------------------------------------------------------ |
+| GET    | `/`                                 | API version, access type, and supported endpoint list                    |
+| GET    | `/devices`                          | Paginated device list across owners                                      |
+| GET    | `/devices/{id}`                     | Device details in `data`                                                 |
+| PATCH  | `/devices/{id}`                     | Update supported device fields; returns `values`                         |
+| GET    | `/devices/{id}/data`                | Recent telemetry in `graph.points`                                       |
+| GET    | `/devices/{id}/telemetry`           | Read-only status, history, or backward-compatible combined telemetry     |
+| GET    | `/devices/{id}/report`              | Download the History PDF for an optional inclusive `from`/`to` range     |
+| GET    | `/remote-control?serial_no=...`     | Stored control mode and motor speed                                      |
+| POST   | `/remote-control`                   | Save control mode and motor speed                                        |
+| GET    | `/firmware`                         | Paginated firmware releases                                              |
+| POST   | `/firmware`                         | Upload a firmware file with a selected positive integer version          |
+| PATCH  | `/firmware/{firmware}`              | Edit a firmware version and/or description by immutable database ID      |
+| DELETE | `/firmware/{firmware}`              | Delete a firmware release by immutable database ID                       |
+| GET    | `/firmware/{version}/download`      | Download a firmware file                                                 |
+| GET    | `/configuration`                    | Paginated configuration releases                                         |
+| POST   | `/configuration`                    | Upload a JSON configuration with a selected positive integer version     |
+| PATCH  | `/configuration/{configuration}`    | Edit a configuration version and/or description by immutable database ID |
+| DELETE | `/configuration/{configuration}`    | Delete a configuration release by immutable database ID                  |
+| GET    | `/configuration/{version}/download` | Download a configuration file                                            |
+| GET    | `/user-settings`                    | Acting user's app activity email and theme preferences                   |
+| PATCH  | `/user-settings`                    | Save either or both of the acting user's preferences                     |
+| GET    | `/app-activity`                     | Personal activity feed, unread count, and next cursor                    |
+| PATCH  | `/app-activity/{id}/read`           | Mark an owned activity read                                              |
+| DELETE | `/app-activity/{id}`                | Dismiss an owned activity                                                |
+| DELETE | `/app-activity`                     | Clear the acting user's feed                                             |
 
 External keys cannot manage other keys, register devices, change account identity/security fields, or
 inactivate/reactivate devices through this endpoint group. They do not work on
 the separate legacy/mobile API endpoint group or browser management routes.
+
+### Independent device status and history
+
+Use the existing authorized telemetry operation with one optional query parameter:
+
+| Query              | Response                                                                     |
+| ------------------ | ---------------------------------------------------------------------------- |
+| `?section=status`  | `status` and `latest_reading`; a bounded latest-record read, without history |
+| `?section=history` | `graph`, including its timezone, display format, and individual `points`     |
+| No `section`       | The unchanged combined `status`, `graph`, and `latest_reading` envelope      |
+
+Only the exact query values `status` and `history` are valid. An empty, null,
+array, or other supplied value returns the normal **422** validation response.
+Authorization, ownership/Developer checks, external-key verification, and
+private/no-store response headers are unchanged. The existing capability entry
+`GET /api/external/v1/devices/{id}/telemetry` advertises this operation.
+
+Status selects the greatest non-null `(updated_at, id)` for this device.
+`latest_reading` identifies that record with `id`, Pacific ISO `timestamp`,
+and `epoch_ms`. Without a valid reading, it is null and `status.Updated`
+is `"N/A"`; missing values remain null, not fabricated zero readings. History
+keeps the most recent 9000 readings in chronological order, including distinct
+records at duplicate instants, raw measurements, nulls, and Pacific timestamps.
+The two reads need not represent one transactional instant. Do not overwrite
+newer status with the final point of an independently retrieved history response.
+
+Modern and fallback device views initially return lightweight metadata and
+unloaded sections. They start status/history independently, each with its own
+**60000 ms** client deadline and retry. Status stays visible while history is
+pending or fails; errors are section-local, and recoverable failures retain
+last-known successful data. Polling remains once per minute per section and
+pauses while the tab is hidden. Reading, retrying, and changing a theme do not
+send hardware commands or create telemetry/notifications.
+
+Browser deadlines, loading feedback, focus, tabs, graph selections and theme
+presentation have no separate external API operation: they are presentation
+and request-lifecycle behavior. Both browser renderers and external clients
+receive the same authorized business data through this operation. Integrations
+choose their own independent transport deadlines; unrelated browser API callers
+retain the shared 15000 ms default.
 
 ### User Settings
 
@@ -156,13 +196,13 @@ defaults to `true` and `theme_mode` defaults to `adaptive` for new and existing
 users, including users without a saved settings row:
 
 ```json
-{"data":{"receive_app_activity_emails":true,"theme_mode":"adaptive"}}
+{ "data": { "receive_app_activity_emails": true, "theme_mode": "adaptive" } }
 ```
 
 To stop app activity emails, send the following JSON with `PATCH /user-settings`:
 
 ```json
-{"receive_app_activity_emails":false}
+{ "receive_app_activity_emails": false }
 ```
 
 A successful save returns both persisted preferences in the same `data` shape.
@@ -179,7 +219,7 @@ Light and Dark select that appearance explicitly. For example, this update
 changes only the saved theme:
 
 ```json
-{"theme_mode":"dark"}
+{ "theme_mode": "dark" }
 ```
 
 Theme changes are personal presentation preferences and create no activity or
@@ -195,16 +235,18 @@ and ID, together with the total personal unread count and an opaque next cursor:
 
 ```json
 {
-  "data": [{
-    "id": "22222222-2222-4222-8222-222222222222",
-    "title": "Device status changed",
-    "body": "Roof tracker (SOLAR-EXAMPLE): online → offline",
-    "url": "/devices/123",
-    "created_at": "2026-09-26T12:00:00.000000Z",
-    "read_at": null
-  }],
-  "unread_count": 1,
-  "next_cursor": null
+    "data": [
+        {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "title": "Device status changed",
+            "body": "Roof tracker (SOLAR-EXAMPLE): online → offline",
+            "url": "/devices/123",
+            "created_at": "2026-09-26T12:00:00.000000Z",
+            "read_at": null
+        }
+    ],
+    "unread_count": 1,
+    "next_cursor": null
 }
 ```
 
@@ -278,10 +320,10 @@ capabilities.
 
 `GET /devices`, `GET /firmware`, and `GET /configuration` accept:
 
-| Parameter | Meaning |
-| --- | --- |
+| Parameter  | Meaning                           |
+| ---------- | --------------------------------- |
 | `per_page` | Integer from 1 to 100; default 20 |
-| `page` | Page number, starting at 1 |
+| `page`     | Page number, starting at 1        |
 
 Read records from `data`. Pagination metadata includes `current_page`,
 `last_page`, `per_page`, `total`, `from`, `to`, `next_page_url`, and `prev_page_url`.
@@ -307,13 +349,13 @@ curl --silent --show-error --fail-with-body \
   "$OBSIDIAN_API/devices/$DEVICE_ID"
 ```
 
-| Field | Accepted value |
-| --- | --- |
-| `name` | Nonempty string, maximum 255 characters |
-| `sku`, `order_no` | String up to 255 characters, or `null` to clear |
+| Field                                                                    | Accepted value                                  |
+| ------------------------------------------------------------------------ | ----------------------------------------------- |
+| `name`                                                                   | Nonempty string, maximum 255 characters         |
+| `sku`, `order_no`                                                        | String up to 255 characters, or `null` to clear |
 | `address_1`, `address_2`, `city`, `address_state`, `zip_code`, `country` | String up to 255 characters, or `null` to clear |
-| `latitude` | Number from -90 to 90, or `null` to clear |
-| `longitude` | Number from -180 to 180, or `null` to clear |
+| `latitude`                                                               | Number from -90 to 90, or `null` to clear       |
+| `longitude`                                                              | Number from -180 to 180, or `null` to clear     |
 
 `serial_no` is immutable: omit it; if supplied, it must equal the existing value.
 Do not send `state` or `status`; changes to them are prohibited. Unrecognized
@@ -353,11 +395,11 @@ An existing device without readings returns HTTP **200**:
 
 ```json
 {
-  "graph": {
-    "timezone": "America/Los_Angeles",
-    "date_time_format": "M j, Y, g:i A T",
-    "points": []
-  }
+    "graph": {
+        "timezone": "America/Los_Angeles",
+        "date_time_format": "M j, Y, g:i A T",
+        "points": []
+    }
 }
 ```
 
@@ -386,7 +428,7 @@ The response contains three fields:
   by timestamp and then ID. All measurements and duplicate timestamps are
   preserved. There are no date-range parameters or additional history paging.
 - `latest_reading`: `{ "id": 123, "timestamp": "2026-09-25T11:00:00-07:00",
-  "epoch_ms": 1790359200000 }`, or `null` for a device without readings. When
+"epoch_ms": 1790359200000 }`, or `null` for a device without readings. When
   several readings share a timestamp, the highest ID is the latest reading.
 
 The Overview card's **Software versions** values come from `firmware_version`,
@@ -450,10 +492,10 @@ even when all readings lie on one side of zero. Zero uses the ordinary grid
 styling. Axis bounds, ticks, and grid styling are presentation behavior; measurements,
 linear trends, filters, and API payloads are unchanged.
 
-| Query parameter | Contract |
-| --- | --- |
-| `from` | Inclusive starting instant; ISO 8601 with seconds and an explicit `Z` or numeric offset |
-| `to` | Inclusive ending instant in the same format, on or after `from` |
+| Query parameter | Contract                                                                                |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `from`          | Inclusive starting instant; ISO 8601 with seconds and an explicit `Z` or numeric offset |
+| `to`            | Inclusive ending instant in the same format, on or after `from`                         |
 
 Supply both parameters or omit both. Fractional seconds up to millisecond
 precision are accepted, matching the graph timestamps. Omitting
@@ -514,11 +556,11 @@ Reading controls does not create a command or move the device.
 
 To change controls, send JSON with all three fields:
 
-| Field | Accepted value |
-| --- | --- |
-| `serial_no` | Existing device serial string, maximum 255 characters |
-| `mode` | Boolean or 0/1: 0 = automatic, 1 = remote/manual |
-| `motor_speed` | Number from -100 to 100; required in either mode |
+| Field         | Accepted value                                        |
+| ------------- | ----------------------------------------------------- |
+| `serial_no`   | Existing device serial string, maximum 255 characters |
+| `mode`        | Boolean or 0/1: 0 = automatic, 1 = remote/manual      |
+| `motor_speed` | Number from -100 to 100; required in either mode      |
 
 Use whole-number speeds for compatibility with stored commands: negative means
 Down, positive means Up, and zero means Stop. Fractional speeds are accepted by
@@ -528,9 +570,9 @@ For example, this payload selects remote/manual mode with a zero-speed command:
 
 ```json
 {
-  "serial_no": "REPLACE_WITH_DEVICE_SERIAL",
-  "mode": 1,
-  "motor_speed": 0
+    "serial_no": "REPLACE_WITH_DEVICE_SERIAL",
+    "mode": 1,
+    "motor_speed": 0
 }
 ```
 
@@ -588,10 +630,10 @@ form inputs, filters, or external API request and response values.
 Uploads use `multipart/form-data`. Let curl set the multipart content type and
 boundary; do not add a JSON `Content-Type` header.
 
-| Endpoint | Required file field | File size limit | Other required fields |
-| --- | --- | --- | --- |
-| `POST /firmware` | `firmware` | 10 MiB (10,240 KiB) | `version`: selected positive integer; `prefix`, `description`: nonempty strings, maximum 255 characters each |
-| `POST /configuration` | `config` | 1 MiB (1,024 KiB), JSON file | `version`: selected positive integer; `prefix`, `description`: nonempty strings, maximum 255 characters each |
+| Endpoint              | Required file field | File size limit              | Other required fields                                                                                        |
+| --------------------- | ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `POST /firmware`      | `firmware`          | 10 MiB (10,240 KiB)          | `version`: selected positive integer; `prefix`, `description`: nonempty strings, maximum 255 characters each |
+| `POST /configuration` | `config`            | 1 MiB (1,024 KiB), JSON file | `version`: selected positive integer; `prefix`, `description`: nonempty strings, maximum 255 characters each |
 
 Firmware is intended to be a `.bin` file. The current firmware endpoint checks
 that it is a file and enforces the size limit; it does not verify the binary's
@@ -633,9 +675,9 @@ For example:
 
 ```json
 {
-  "id": 42,
-  "version": "13",
-  "message": "Firmware uploaded successfully."
+    "id": 42,
+    "version": "13",
+    "message": "Firmware uploaded successfully."
 }
 ```
 
@@ -760,14 +802,14 @@ appear last for the corresponding sort. Applied searches and filters remain in
 the page URL when you reload. Creating or revoking a key refreshes the filtered
 results; a revoked key disappears when only **Active** keys are selected.
 
-| Column | Meaning |
-| --- | --- |
-| Name | The integration label supplied at creation |
-| Key prefix | A short identifier, not a usable credential |
-| Status | Active, Expired, or Revoked |
-| Created | When the key was issued |
-| Last used | Latest successful key authentication; Never if unused |
-| Expires | Expiration instant, or Never if no expiration was set |
+| Column     | Meaning                                               |
+| ---------- | ----------------------------------------------------- |
+| Name       | The integration label supplied at creation            |
+| Key prefix | A short identifier, not a usable credential           |
+| Status     | Active, Expired, or Revoked                           |
+| Created    | When the key was issued                               |
+| Last used  | Latest successful key authentication; Never if unused |
+| Expires    | Expiration instant, or Never if no expiration was set |
 
 The current Developer Workspace table displays timestamps in your browser's
 local time; the legacy page displays UTC timestamps. The creation form's
@@ -800,18 +842,18 @@ browser routes are `GET/POST /developer-workspace/api-keys` and
 
 ## 10. Errors and request limits
 
-| HTTP status | Meaning and next step |
-| --- | --- |
-| 200 | Successful read, device edit, or control update; inspect the endpoint's response shape |
-| 201 | A software release or browser-managed key was created |
-| 401 | Missing, incorrect, expired, revoked, or unauthorized-owner external key; check the complete Bearer value and developer authorization |
-| 403 | Permission denied, particularly when managing keys without a verified developer browser session |
-| 404 | Missing device, release, stored file, or control record; check numeric ID versus serial number versus version |
-| 405 | Correct path with the wrong HTTP method; compare against the endpoint table |
-| 419 | Browser key-management session/CSRF problem; sign in again and retry through the UI |
-| 422 | Invalid parameters or payload; read the `errors` object and correct the listed fields |
-| 429 | Rate limit reached; wait for the `Retry-After` interval before trying again |
-| 500 | Server or storage failure; retain the operation details without the key and report the issue to the application operator |
+| HTTP status | Meaning and next step                                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 200         | Successful read, device edit, or control update; inspect the endpoint's response shape                                                |
+| 201         | A software release or browser-managed key was created                                                                                 |
+| 401         | Missing, incorrect, expired, revoked, or unauthorized-owner external key; check the complete Bearer value and developer authorization |
+| 403         | Permission denied, particularly when managing keys without a verified developer browser session                                       |
+| 404         | Missing device, release, stored file, or control record; check numeric ID versus serial number versus version                         |
+| 405         | Correct path with the wrong HTTP method; compare against the endpoint table                                                           |
+| 419         | Browser key-management session/CSRF problem; sign in again and retry through the UI                                                   |
+| 422         | Invalid parameters or payload; read the `errors` object and correct the listed fields                                                 |
+| 429         | Rate limit reached; wait for the `Retry-After` interval before trying again                                                           |
+| 500         | Server or storage failure; retain the operation details without the key and report the issue to the application operator              |
 
 The application allows **120 requests per minute per external key**, alongside
 the general API limit of **1,000 requests per minute per IP address**. Requests
@@ -822,7 +864,7 @@ Invalid external authentication returns:
 
 ```json
 {
-  "message": "Invalid or inactive external API key."
+    "message": "Invalid or inactive external API key."
 }
 ```
 
@@ -831,8 +873,8 @@ are arrays of field messages. A missing remote-control record instead returns:
 
 ```json
 {
-  "success": false,
-  "message": "Panel not found"
+    "success": false,
+    "message": "Panel not found"
 }
 ```
 
@@ -860,7 +902,6 @@ API base URL.
 - [Software uploads and downloads](../app/Http/Controllers/DeveloperWorkspaceController.php)
 - [Access model](access-model.md)
 
-
 ### Validated configuration publication and device acknowledgement
 
 `POST /api/external/v1/configuration` and the Developer upload form share validation.
@@ -870,18 +911,18 @@ object, at most 4096 bytes. Schema 1 requires every key below; unknown keys, str
 booleans, null, duplicate keys, fractions in integer fields, and non-finite values are rejected with
 422 validation errors before a release or file is published.
 
-| Key | Accepted JSON number range | Unit |
-| --- | --- | --- |
-| `lid_N`, `hm_N` | integer 1–4096 | samples |
-| `lid_th`, `optimize_th` | 0–100 | sensor scale |
-| `kp` | -10–10 | signed gain; zero disables proportional motion |
-| `nrml_w` | -100–100 | signed motor command; zero stops |
-| `log_T` | 1–86400 | seconds |
-| `update_T` | 5–86400 | seconds |
-| `remote_control_T` | 0.1–3600 | seconds |
-| `config_portal_T` | integer 1–3600 | seconds |
-| `optimize_T` | 0.001–1440 | minutes |
-| `cool_off_T` | 0–1440 | minutes |
+| Key                     | Accepted JSON number range | Unit                                           |
+| ----------------------- | -------------------------- | ---------------------------------------------- |
+| `lid_N`, `hm_N`         | integer 1–4096             | samples                                        |
+| `lid_th`, `optimize_th` | 0–100                      | sensor scale                                   |
+| `kp`                    | -10–10                     | signed gain; zero disables proportional motion |
+| `nrml_w`                | -100–100                   | signed motor command; zero stops               |
+| `log_T`                 | 1–86400                    | seconds                                        |
+| `update_T`              | 5–86400                    | seconds                                        |
+| `remote_control_T`      | 0.1–3600                   | seconds                                        |
+| `config_portal_T`       | integer 1–3600             | seconds                                        |
+| `optimize_T`            | 0.001–1440                 | minutes                                        |
+| `cool_off_T`            | 0–1440                     | minutes                                        |
 
 The catalog includes `device_family` and `schema_version`; null means a legacy
 release has not passed this validation. Upload success means available for polling.

@@ -16,6 +16,7 @@ class DeviceModalTest extends TestCase
     use UsesFrontendManifest;
 
     private User $owner;
+
     private Device $device;
 
     protected function setUp(): void
@@ -71,6 +72,7 @@ class DeviceModalTest extends TestCase
             if ($page === 'edit-device') {
                 $this->get($url)->assertRedirect('/devices/'.$this->device->id.'?edit=1');
                 $this->modal($url)->assertOk()->assertJsonPath('page', 'edit-device');
+
                 continue;
             }
             $html = $this->get($url)->assertOk()->assertDontSee('data-workspace="1"', false);
@@ -93,7 +95,7 @@ class DeviceModalTest extends TestCase
         $this->assertSame(['serial_no', 'sku', 'order_no', 'name', 'address_1', 'address_2', 'city', 'address_state', 'zip_code', 'country', 'latitude', 'longitude'], array_keys($edit['values']));
         $this->assertSame(['serialNo', 'sku', 'orderNo'], array_keys($edit['fixedIdentity']));
         $info = $this->modal('/devices/'.$this->device->id)->json('props');
-        $this->assertSame(['editing', 'values', 'device', 'status', 'remote', 'points', 'csrfToken', 'links'], array_keys($info));
+        $this->assertSame(['editing', 'values', 'device', 'status', 'telemetryLoaded', 'remote', 'points', 'csrfToken', 'links'], array_keys($info));
         $this->assertSame(['name', 'serial', 'details'], array_keys($info['device']));
         $this->assertArrayNotHasKey('user_id', $info['device']);
     }

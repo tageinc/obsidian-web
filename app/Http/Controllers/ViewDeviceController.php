@@ -4,10 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Api\DeviceLog;
 use App\Models\Device;
+use App\Models\GeoCode;
 use App\Models\SolarTrackerRemoteControl;
-use App\Services\SolarTrackerGraphData;
 use App\Services\DeviceTelemetryData;
 use App\Services\DeviceTelemetryValues;
+use App\Services\SolarTrackerGraphData;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -18,19 +19,7 @@ class ViewDeviceController extends Controller
         $device = Device::findOrFail($id);
 
         $remoteControl = SolarTrackerRemoteControl::where('serial_no', $device->serial_no)->first();
-        $payload = config('frontend.vue3.view_device')
-            ? ['telemetry' => app(DeviceTelemetryData::class)->forDevice($device)]
-            : array_merge($this->statusPayload($device->serial_no), ['telemetry' => app(DeviceTelemetryData::class)->forDevice($device)]);
-        if (isset($payload['latestStatus'])) {
-            // Legacy JSON replaces missing values with zero; display the actual recorded values.
-            $raw = $payload['latestStatus'] instanceof DeviceLog
-                ? $payload['latestStatus']->getOriginal('data') : [];
-            $payload['legacyReadings'] = [
-                'temperature' => DeviceTelemetryValues::celsiusToFahrenheit($raw['temp'] ?? null),
-                'ctsState' => DeviceTelemetryValues::ctsState($raw['cts'] ?? null),
-                'cts' => $raw['cts'] ?? null,
-            ];
-        }
+        $payload = ['telemetry' => app(DeviceTelemetryData::class)->unloaded()];
 
         return view('view-device', array_merge([
             'device' => $device,
@@ -44,7 +33,7 @@ class ViewDeviceController extends Controller
     public function apiShow($id)
     {
         $device = Device::findOrFail($id);
-        $status = \App\Models\GeoCode::where('serial_no', $device->serial_no)
+        $status = GeoCode::where('serial_no', $device->serial_no)
             ->latest('updated_at')->orderByDesc('id')->value('status');
 
         return response()->json(['data' => array_merge($device->only([
@@ -58,7 +47,7 @@ class ViewDeviceController extends Controller
     {
         $device = Device::where('serial_no', $serialNo)->first();
 
-        if (!$device) {
+        if (! $device) {
             return response()->json(['error' => 'Device not found'], 404);
         }
 
@@ -69,7 +58,7 @@ class ViewDeviceController extends Controller
     {
         $device = Device::find($id);
 
-        if (!$device) {
+        if (! $device) {
             return response()->json(['error' => 'Device not found'], 404);
         }
 
@@ -79,11 +68,11 @@ class ViewDeviceController extends Controller
     public function refresh($id)
     {
         $device = Device::find($id);
-        if (!$device) {
+        if (! $device) {
             return response()->json(['error' => 'Device not found'], 404);
         }
         $log = DeviceLog::where('serial_no', $device->serial_no)->latest('updated_at')->first();
-        if (!$log) {
+        if (! $log) {
             return response()->json(['error' => 'No matching data found'], 404);
         }
 
@@ -103,7 +92,7 @@ class ViewDeviceController extends Controller
         ]);
 
         $device = Device::where('serial_no', $data['serial_no'])->first();
-        if (!$device) {
+        if (! $device) {
             return response()->json(['error' => 'Device not found'], 404);
         }
 
@@ -125,12 +114,12 @@ class ViewDeviceController extends Controller
     {
         $data = $request->validate(['serial_no' => 'required|string|max:255']);
         $device = Device::where('serial_no', $data['serial_no'])->first();
-        if (!$device) {
+        if (! $device) {
             return response()->json(['error' => 'Device not found'], 404);
         }
         $panel = SolarTrackerRemoteControl::where('serial_no', $data['serial_no'])->first();
 
-        if (!$panel) {
+        if (! $panel) {
             return response()->json(['success' => false, 'message' => 'Panel not found'], 404);
         }
 
@@ -149,7 +138,7 @@ class ViewDeviceController extends Controller
     private function statusPayload($serialNo)
     {
         $status = DeviceLog::where('serial_no', $serialNo)->latest('updated_at')->first();
-        if (!$status) {
+        if (! $status) {
             $status = (object) [
                 'cts' => 0, 'state' => 0, 'updated_at_pst' => 0, 'ps1' => 0,
                 'ps_avg' => 0, 'motor_speed' => 0, 'ps2' => 0, 'pds' => 0, 'temp' => 0,
