@@ -21,7 +21,9 @@ class DeviceTelemetryTest extends TestCase
     use UsesFrontendManifest;
 
     private User $owner;
+
     private User $developer;
+
     private Device $device;
 
     protected function setUp(): void
@@ -75,7 +77,7 @@ class DeviceTelemetryTest extends TestCase
             ->assertJsonPath('latest_reading.epoch_ms', 1790359200000);
         $this->assertSame([$first->id, $latest->id], array_column($browser->json('graph.points'), 'id'));
         $this->assertStringContainsString('no-store', $browser->headers->get('Cache-Control'));
-        $this->get('/devices/'.$this->device->id)->assertOk()->assertViewHas('telemetry', $browser->json());
+        $this->get('/devices/'.$this->device->id)->assertOk()->assertViewHas('telemetry', fn ($shell) => $shell['graph']['points'] === [] && $shell['latest_reading'] === null && $shell['status']['Updated'] === 'N/A');
 
         [, $secret] = ExternalApiKey::issue($this->developer, 'Snapshot test', null);
         $external = $this->bearer($secret)->getJson($this->externalUrl())->assertOk();
@@ -170,7 +172,7 @@ class DeviceTelemetryTest extends TestCase
                 ->assertJsonPath('status.Config version', $configuration)
                 ->assertJsonPath('status.Prefix', $prefix)
                 ->assertJsonPath('status.Temperature (°C)', 21);
-            $this->get('/devices/'.$this->device->id)->assertOk()->assertViewHas('telemetry', $browser->json());
+            $this->get('/devices/'.$this->device->id)->assertOk()->assertViewHas('telemetry', fn ($shell) => $shell['graph']['points'] === [] && $shell['latest_reading'] === null && $shell['status']['Updated'] === 'N/A');
             $external = $this->bearer($secret)->getJson($this->externalUrl())->assertOk();
             $this->assertSame($browser->json(), $external->json());
             $this->assertSame($data, $latest->fresh()->data);
@@ -306,6 +308,7 @@ class DeviceTelemetryTest extends TestCase
     private function bearer(string $token): self
     {
         Auth::forgetGuards();
+
         return $this->withHeader('Authorization', 'Bearer '.$token);
     }
 }

@@ -42,7 +42,12 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
 
     async function refreshAfter(milliseconds, expectedStatus = 200) {
         const [response] = await Promise.all([
-            page.waitForResponse((response) => new URL(response.url()).pathname === telemetryPath),
+            page.waitForResponse((response) => {
+                const url = new URL(response.url());
+                return (
+                    url.pathname === telemetryPath && url.searchParams.get('section') === 'status'
+                );
+            }),
             page.clock.fastForward(milliseconds),
         ]);
         expect(response.status()).toBe(expectedStatus);
@@ -77,7 +82,7 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         ).toBe(true);
-        await expect(status).toContainText('automatically every minute');
+        await expect(status).toContainText('every minute');
         await page.getByRole('tab', { name: 'History', exact: true }).click();
         const history = page.getByRole('region', { name: 'Reading history', exact: true });
         await expect(history.locator('.plot-heading')).toContainText('°F');
@@ -115,7 +120,7 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
             cts: 0,
         });
         await page.clock.fastForward(59999);
-        expect(refreshRequests).toHaveLength(0);
+        expect(refreshRequests).toHaveLength(2);
         const firstResponse = await refreshAfter(1);
         const snapshot = await firstResponse.json();
         expect(snapshot.latest_reading.id).toBe(first.id);
@@ -165,9 +170,12 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
             route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }),
         );
         await refreshAfter(60000, 503);
-        await expect(status).toContainText('Showing the last available data');
+        await expect(
+            page.getByRole('tabpanel', { name: 'History', exact: true }).getByRole('alert'),
+        ).toContainText('Showing the last available data');
         await expect(history.getByText('4 raw readings', { exact: true })).toBeVisible();
         await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+        await expect(overview.getByRole('alert')).toContainText('Showing the last available data');
         await expect(metric(/^Temperature$/)).toHaveText('100.85 °F');
         await expect(metric(/^CTS$/)).toHaveText('Closed');
         await expect(versions.locator('dd')).toHaveText(['—', '—', '—']);
@@ -191,7 +199,7 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
         await expect(metric(/^Temperature$/)).toHaveText('103.1 °F');
         await expect(metric(/^CTS$/)).toHaveText('—');
         await expect(metric(/^CTS$/).locator('.cts-badge')).toHaveCount(0);
-        await expect(status).not.toContainText('Could not refresh');
+        await expect(overview.getByRole('alert')).toHaveCount(0);
         await page.getByRole('tab', { name: 'History', exact: true }).click();
         await expect(history.getByText('5 raw readings', { exact: true })).toBeVisible();
         await expect(from).toHaveValue(customFrom);
@@ -209,11 +217,11 @@ test('viewed device refreshes readings every minute and preserves a chosen histo
 
         await page.getByRole('tab', { name: 'Control', exact: true }).click();
         await page.getByRole('tab', { name: 'Overview', exact: true }).click();
-        expect(refreshRequests).toHaveLength(5);
+        expect(refreshRequests).toHaveLength(12);
         await page.getByRole('link', { name: 'Dashboard', exact: true }).click();
         await expect(page).toHaveURL(/\/dashboard$/);
         await page.clock.fastForward(120000);
-        expect(refreshRequests).toHaveLength(5);
+        expect(refreshRequests).toHaveLength(12);
         expect(commands).toEqual([]);
     } finally {
         for (const id of createdReadings) {

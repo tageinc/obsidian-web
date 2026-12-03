@@ -11,7 +11,8 @@ import { useDeviceTelemetry } from './useDeviceTelemetry';
 import { celsiusToFahrenheit, ctsState } from './sensorReadings';
 const props = defineProps({
     device: { type: Object, required: true },
-    status: { type: Object, required: true },
+    status: { type: Object, default: () => ({}) },
+    telemetryLoaded: { type: Boolean, default: true },
     remote: { type: Object, required: true },
     points: { type: Array, default: () => [] },
     links: { type: Object, required: true },
@@ -79,11 +80,21 @@ const {
     points: currentPoints,
     refreshedAt,
     message: refreshMessage,
+    statusPhase,
+    historyPhase,
+    statusLoaded,
+    historyLoaded,
+    statusError,
+    historyError,
+    retryStatus,
+    retryHistory,
+    stopped,
 } = useDeviceTelemetry({
     url: () => props.links.telemetry,
     deviceKey: () => props.device.serial,
     initialStatus: () => props.status,
     initialPoints: () => props.points,
+    initialLoaded: () => props.telemetryLoaded,
 });
 const hasReading = computed(() =>
     Boolean(currentStatus.value.Updated && currentStatus.value.Updated !== 'N/A'),
@@ -244,12 +255,27 @@ function navigateSection(event, index) {
         </p>
 
         <section
+            :aria-busy="statusPhase === 'loading'"
             v-show="activeSection === 'overview'"
             id="device-panel-overview"
             role="tabpanel"
             aria-labelledby="device-tab-overview"
             tabindex="0"
         >
+            <p v-if="statusPhase === 'loading'" role="status" aria-live="polite">
+                Loading latest reading…
+            </p>
+            <div v-if="statusError" role="alert">
+                <p>{{ statusError }}</p>
+                <button
+                    v-if="!stopped"
+                    type="button"
+                    class="btn btn-outline-secondary"
+                    @click="retryStatus"
+                >
+                    Retry latest reading
+                </button>
+            </div>
             <div class="section-heading">
                 <div>
                     <component :is="embedded ? 'h3' : 'h2'">At a glance</component>
@@ -257,9 +283,13 @@ function navigateSection(event, index) {
                 </div>
                 <p class="reading-time">
                     {{
-                        hasReading
-                            ? 'Last reading · ' + currentStatus.Updated
-                            : 'No telemetry received yet'
+                        !statusLoaded
+                            ? statusError
+                                ? 'Latest reading unavailable'
+                                : 'Loading latest reading…'
+                            : hasReading
+                              ? 'Last reading · ' + currentStatus.Updated
+                              : 'No telemetry received yet'
                     }}
                 </p>
             </div>
@@ -356,11 +386,27 @@ function navigateSection(event, index) {
             v-show="activeSection === 'history'"
             id="device-panel-history"
             ref="historyPanel"
+            :aria-busy="historyPhase === 'loading'"
             role="tabpanel"
             aria-labelledby="device-tab-history"
             tabindex="0"
         >
+            <p v-if="historyPhase === 'loading'" role="status" aria-live="polite">
+                Loading history…
+            </p>
+            <div v-if="historyError" role="alert">
+                <p>{{ historyError }}</p>
+                <button
+                    v-if="!stopped"
+                    type="button"
+                    class="btn btn-outline-secondary"
+                    @click="retryHistory"
+                >
+                    Retry history
+                </button>
+            </div>
             <HistoryCharts
+                v-if="historyLoaded"
                 :points="currentPoints"
                 :refreshed-at="refreshedAt"
                 :active="activeSection === 'history'"
