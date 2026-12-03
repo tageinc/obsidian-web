@@ -269,11 +269,31 @@ it('shows only Inactivate in the vertical page menu', async () => {
 });
 
 it.each([false, true])(
-    'refreshes overview and history together without changing the chosen metric, header edits, or remote controls (embedded=%s)',
+    'refreshes independent overview and history without changing the chosen metric, header edits, or remote controls (embedded=%s)',
     async (embedded) => {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         vi.setSystemTime(new Date('2026-09-25T18:00:00Z'));
-        const originalPoint = { id: 1, epoch_ms: Date.now(), temp: 24, pds: 2 };
+        const originalPoint = {
+            id: 1,
+            epoch_ms: Date.now(),
+            timestamp: new Date().toISOString(),
+            temp: 24,
+            pds: 2,
+        };
+        requestJson.mockImplementation((url) =>
+            Promise.resolve(
+                url.endsWith('status')
+                    ? {
+                          status: props.status,
+                          latest_reading: {
+                              id: 1,
+                              epoch_ms: Date.now(),
+                              timestamp: new Date().toISOString(),
+                          },
+                      }
+                    : { graph: { points: [originalPoint] } },
+            ),
+        );
         const wrapper = mount(ViewDevicePage, {
             props: {
                 ...props,
@@ -290,7 +310,7 @@ it.each([false, true])(
         await wrapper.get('#device-tab-history').trigger('click');
         await wrapper.get('#history-metric').setValue('pds');
         const remoteInput = wrapper.get('#remote-mode').element;
-        requestJson.mockResolvedValue({
+        const update = {
             status: {
                 ...props.status,
                 Updated: 'Sep 25, 2026, 11:01 AM PDT',
@@ -302,10 +322,30 @@ it.each([false, true])(
                 PS1: 99,
             },
             graph: {
-                points: [originalPoint, { id: 2, epoch_ms: Date.now() + 60000, temp: 31, pds: 7 }],
+                points: [
+                    originalPoint,
+                    {
+                        id: 2,
+                        epoch_ms: Date.now() + 60000,
+                        timestamp: new Date(Date.now() + 60000).toISOString(),
+                        temp: 31,
+                        pds: 7,
+                    },
+                ],
             },
-            latest_reading: { id: 2, epoch_ms: Date.now() + 60000 },
-        });
+            latest_reading: {
+                id: 2,
+                epoch_ms: Date.now() + 60000,
+                timestamp: new Date(Date.now() + 60000).toISOString(),
+            },
+        };
+        requestJson.mockImplementation((url) =>
+            Promise.resolve(
+                url.endsWith('status')
+                    ? { status: update.status, latest_reading: update.latest_reading }
+                    : { graph: update.graph },
+            ),
+        );
         await vi.advanceTimersByTimeAsync(60000);
         await flushPromises();
         expect(wrapper.get('.device-metrics').text()).toContain('87.8 °F');
@@ -321,8 +361,11 @@ it.each([false, true])(
         expect(wrapper.get('.device-header-details').text()).toContain('SP2');
         expect(wrapper.get('#remote-mode').element).toBe(remoteInput);
         expect(remoteInput.checked).toBe(false);
-        expect(requestJson).toHaveBeenCalledTimes(1);
-        expect(requestJson.mock.calls[0][0]).toBe('/devices/1/telemetry');
+        expect(requestJson).toHaveBeenCalledTimes(4);
+        expect(requestJson.mock.calls.slice(-2).map(([url]) => url)).toEqual([
+            '/devices/1/telemetry?section=status',
+            '/devices/1/telemetry?section=history',
+        ]);
         wrapper.unmount();
     },
 );
@@ -360,3 +403,56 @@ it('shows distinct reported stages when persistence fails and leaves legacy ackn
     ).toBe(true);
     legacy.unmount();
 });
+
+it.each([false, true])(
+    'renders latest status before history and retries only failed history (embedded=%s)',
+    async (embedded) => {
+        let rejectHistory;
+        const pending = new Promise((_resolve, reject) => {
+            rejectHistory = reject;
+        });
+        const latest = { id: 8, epoch_ms: 1796248800000, timestamp: '2026-12-02T14:00:00-08:00' };
+        requestJson.mockImplementation((url) =>
+            url.endsWith('status')
+                ? Promise.resolve({
+                      status: { ...props.status, Updated: 'Latest now' },
+                      latest_reading: latest,
+                  })
+                : pending,
+        );
+        const wrapper = mount(ViewDevicePage, {
+            props: {
+                ...props,
+                embedded,
+                telemetryLoaded: false,
+                links: { ...props.links, telemetry: '/devices/1/telemetry' },
+            },
+        });
+        expect(wrapper.text()).not.toContain('No telemetry received yet');
+        expect(wrapper.findComponent(HistoryCharts).exists()).toBe(false);
+        await flushPromises();
+        expect(wrapper.get('.reading-time').text()).toContain('Latest now');
+        const remote = wrapper.get('#remote-mode').element;
+        await wrapper.get('#device-tab-history').trigger('click');
+        expect(wrapper.get('#device-panel-history').text()).toContain('Loading history');
+        rejectHistory(new Error('history unavailable'));
+        await flushPromises();
+        expect(wrapper.get('#device-panel-history [role="alert"]').text()).toContain(
+            'Could not load history',
+        );
+        expect(wrapper.get('.reading-time').text()).toContain('Latest now');
+        expect(wrapper.text()).not.toContain('No telemetry was recorded');
+        requestJson.mockResolvedValue({ graph: { points: [] } });
+        await wrapper.get('#device-panel-history [role="alert"] button').trigger('click');
+        await flushPromises();
+        expect(wrapper.findComponent(HistoryCharts).exists()).toBe(true);
+        expect(wrapper.findComponent(HistoryCharts).props('points')).toEqual([]);
+        expect(wrapper.get('#remote-mode').element).toBe(remote);
+        expect(requestJson.mock.calls.map(([url]) => url)).toEqual([
+            '/devices/1/telemetry?section=status',
+            '/devices/1/telemetry?section=history',
+            '/devices/1/telemetry?section=history',
+        ]);
+        wrapper.unmount();
+    },
+);

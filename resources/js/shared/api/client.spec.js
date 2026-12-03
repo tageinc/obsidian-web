@@ -43,3 +43,14 @@ it('detects redirected login HTML and preserves cancellation', async () => {
     axios.request.mockRejectedValue({ code: 'ERR_CANCELED' });
     await expect(requestJson('/status')).rejects.toMatchObject({ name: 'AbortError' });
 });
+
+it('keeps the unrelated 15000ms default and applies scoped 60000ms deadlines per actual transport call', async () => {
+    axios.request.mockResolvedValue({ data: {}, headers: { 'content-type': 'application/json' } });
+    await requestJson('/unrelated');
+    await requestJson('/devices/1/telemetry?section=status', { timeout: 60000 });
+    await requestJson('/devices/1/telemetry?section=history', { timeout: 60000 });
+    await requestJson('/another-unrelated');
+    expect(axios.request.mock.calls.map(([options]) => options.timeout)).toEqual([
+        15000, 60000, 60000, 15000,
+    ]);
+});
